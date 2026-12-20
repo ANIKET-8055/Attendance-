@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Attendance Tracker</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#7c3aed">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>
+:root{--bg:#f4f1ff;--card:#fff;--tx:#1e1b3a;--mut:#6b6890;--line:#e3dfff;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#14122b;--card:#1f1d3f;--tx:#f0eeff;--mut:#a9a6d0;--line:#34305f;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#14122b;--card:#1f1d3f;--tx:#f0eeff;--mut:#a9a6d0;--line:#34305f;color-scheme:dark}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:15px system-ui,sans-serif;max-width:640px;margin:auto;padding-bottom:70px}
+header{background:linear-gradient(135deg,#7c3aed,#ec4899 55%,#f97316);color:#fff;padding:18px 16px;border-radius:0 0 24px 24px}
+h1{margin:0;font-size:21px}#st{font-size:12px;opacity:.9;margin-top:4px}
+nav{display:flex;gap:6px;padding:12px}nav button{flex:1;padding:10px;border:0;border-radius:12px;background:var(--card);color:var(--tx);font-weight:600}
+nav button.on{background:#7c3aed;color:#fff}
+main{padding:0 12px}.card{background:var(--card);border-radius:16px;padding:12px;margin:10px 0;border-left:6px solid var(--c,#7c3aed)}
+.row{display:flex;align-items:center;justify-content:space-between;gap:8px}.mut{color:var(--mut);font-size:13px}
+.b{border:0;border-radius:10px;padding:8px 12px;font-weight:700;color:#fff}.p{background:#22c55e}.a{background:#ef4444}.x{background:var(--line);color:var(--tx)}
+.dim{opacity:.35}select,input{padding:9px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--tx);font-size:15px}
+.bar{height:10px;background:var(--line);border-radius:6px;overflow:hidden;margin:8px 0 4px}.bar i{display:block;height:100%;background:var(--c)}
+.big{font-size:22px;font-weight:800}
+#so{float:right;background:rgba(255,255,255,.25);color:#fff;border:0;border-radius:10px;padding:6px 10px}#auth{position:fixed;inset:0;background:linear-gradient(135deg,#7c3aed,#ec4899 55%,#f97316);display:flex;align-items:center;justify-content:center;z-index:9;padding:16px}#auth .ac{background:var(--card);border-radius:20px;padding:20px;width:100%;max-width:360px;display:flex;flex-direction:column;gap:10px}
+</style></head><body>
+<header><button id="so">Sign out</button><h1>📚 Attendance Tracker</h1><div id="st">Loading…</div></header>
+<nav id="nav"><button data-t="today">Today</button><button data-t="sched">Schedule</button><button data-t="sum">Summary</button></nav>
+<main id="m"></main>
+<div id="auth"><div class="ac"><h2 style="margin:0">&#128218; Attendance Tracker</h2><input id="em" type="email" placeholder="Email"><input id="pw" type="password" placeholder="Password (min 6 characters)"><button id="li" class="b" style="background:#7c3aed">Sign in</button><button id="su" class="b" style="background:#22c55e">Create account</button><button id="gg" class="b" style="background:#ec4899">Continue with Google</button><a id="fp" href="#" class="mut">Forgot password?</a><div id="am" class="mut"></div></div></div>
+<script type="module">
+import{initializeApp}from"https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import{getAuth,onAuthStateChanged,signInWithEmailAndPassword,createUserWithEmailAndPassword,signInWithPopup,GoogleAuthProvider,sendPasswordResetEmail,signOut}from"https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import{getFirestore,doc,getDoc,setDoc}from"https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+const SUBS=["Anatomy","Physiology","Biochemistry","Exercise Therapy","Electro Therapy","Sociology","Psychology","QT","English","HCD"];
+const COL=["#ef4444","#f97316","#eab308","#22c55e","#14b8a6","#06b6d4","#3b82f6","#8b5cf6","#ec4899","#64748b"];
+const DAYS=["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"];
+const ymd=d=>d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
+let S={sched:{},marks:{},base:{}},dbDoc=null,date=ymd(new Date()),tab="today",addDay=1,pend=null,busy="",pend2=null,busy2="";
+const $=id=>document.getElementById(id),st=t=>{$("st").textContent=t};
+const col=s=>COL[SUBS.indexOf(s)];
+try{const l=JSON.parse(localStorage.getItem("att")||"null");if(l)S=l}catch(e){}
+const cfg={apiKey:"AIzaSyDjE2z8DyecFeknudFvimqR1GyZYk_b-kY",authDomain:"attendance-tracker-14378.firebaseapp.com",projectId:"attendance-tracker-14378",appId:"1:966055399615:web:ba975fd5fa72c82234360a"};
+const AI_URL=""; // optional: paste your Cloud Function URL for photo import
+const fapp=initializeApp(cfg),auth=getAuth(fapp),fs=getFirestore(fapp);
+let uref=null;const blank=()=>({sched:{},marks:{},base:{}});
+async function save(){
+  try{localStorage.setItem("att",JSON.stringify(S))}catch(e){}
+  if(uref){try{await setDoc(uref,S);st("\u2601\ufe0f Synced")}catch(e){st("\u26a0\ufe0f Sync failed, saved on this device")}}
+}
+const am=t=>{$("am").textContent=t};
+$("li").onclick=()=>signInWithEmailAndPassword(auth,$("em").value,$("pw").value).catch(e=>am(e.code));
+$("su").onclick=()=>createUserWithEmailAndPassword(auth,$("em").value,$("pw").value).catch(e=>am(e.code));
+$("gg").onclick=()=>signInWithPopup(auth,new GoogleAuthProvider()).catch(e=>am(e.code));
+$("fp").onclick=e=>{e.preventDefault();sendPasswordResetEmail(auth,$("em").value).then(()=>am("Reset email sent")).catch(x=>am(x.code))};
+$("so").onclick=()=>{try{localStorage.removeItem("att")}catch(e){}S=blank();signOut(auth);render()};
+if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js");
+async function aiJson(prompt,blob){
+  const image=await new Promise(r=>{const f=new FileReader();f.onload=()=>r(f.result.split(",")[1]);f.readAsDataURL(blob)});
+  const tk=await auth.currentUser.getIdToken();
+  const res=await fetch(AI_URL,{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+tk},body:JSON.stringify({prompt,image})});
+  if(!res.ok)throw new Error("ai");return res.json()}
+async function init(){
+  render();
+  onAuthStateChanged(auth,async u=>{
+    $("auth").style.display=u?"none":"flex";
+    if(!u){uref=null;return}
+    S=blank();uref=doc(fs,"users",u.uid);
+    try{const sn=await getDoc(uref);if(sn.exists())S=sn.data();else await setDoc(uref,S);render();st("\u2601\ufe0f Signed in as "+u.email)}
+    catch(e){render();st("Sync unavailable right now")}
+  });
+}
+function stats(){
+  const r={};
+  for(const k in S.base)r[k]={a:S.base[k].a,t:S.base[k].t};
+  for(const d in S.marks)for(const id in S.marks[d]){const m=S.marks[d][id];if(m.r!=="P"&&m.r!=="A")continue;
+    const o=r[m.k]||(r[m.k]={a:0,t:0});o.t+=m.h;if(m.r==="P")o.a+=m.h}
+  for(const d in S.sched)for(const c of S.sched[d])if(!r[c.sub+"|"+c.t])r[c.sub+"|"+c.t]={a:0,t:0};
+  return r;
+}
+function render(){
+  document.querySelectorAll("#nav button").forEach(b=>b.classList.toggle("on",b.dataset.t===tab));
+  const m=$("m");
+  if(tab==="today"){
+    const wd=new Date(date+"T00:00").getDay(),cl=(S.sched[wd]||[]).concat((S.extra||{})[date]||[]),mk=S.marks[date]||{};
+    m.innerHTML=warnBar()+`<div class="card row"><input type="date" id="dt" value="${date}"><span class="mut">${DAYS[wd]}</span></div>`+
+    (cl.length?cl.map(c=>{const r=(mk[c.id]||{}).r;return `<div class="card" style="--c:${col(c.sub)}"><div class="row"><div><b>${c.sub}</b><div class="mut">${c.t==="T"?"Theory":"Practical"} · ${c.h} hr</div></div>
+    <div><button class="b p ${r&&r!=="P"?"dim":""}" data-a="mk" data-id="${c.id}" data-v="P">✅</button> <button class="b a ${r&&r!=="A"?"dim":""}" data-a="mk" data-id="${c.id}" data-v="A">❌</button> <button class="b ${r&&r!=="L"?"dim":""}" style="background:#f59e0b" data-a="mk" data-id="${c.id}" data-v="L">🩺</button>${c.id[0]==="x"?` <button class="b x" data-a="dx" data-id="${c.id}">🗑</button>`:""}</div></div></div>`}).join(""):
+    `<div class="card mut">No classes on this day. Add classes in the "Schedule" tab first.</div>`)+extraForm();
+  }else if(tab==="sched"){
+    let h=importCard()+`<div class="card"><b>➕ Add a class</b><div class="row" style="margin-top:8px;flex-wrap:wrap"><select id="ad">${DAYS.map((d,i)=>`<option value="${i}" ${i===addDay?"selected":""}>${d}</option>`).join("")}</select>
+    <select id="as">${SUBS.map(s=>`<option>${s}</option>`).join("")}</select><select id="at"><option value="T">Theory</option><option value="P">Practical</option></select>
+    <select id="ah"><option>1</option><option>2</option><option>3</option></select><button class="b" style="background:#7c3aed" data-a="add">Add</button></div></div>`;
+    for(const i of [1,2,3,4,5,6,0]){const cl=S.sched[i]||[];h+=`<div class="card"><b>${DAYS[i]}</b>`+(cl.length?cl.map(c=>`<div class="row" style="margin-top:6px;border-left:5px solid ${col(c.sub)};padding-left:8px"><span>${c.sub} · ${c.t==="T"?"Theory":"Practical"} · ${c.h}h</span><button class="b x" data-a="del" data-d="${i}" data-id="${c.id}">🗑</button></div>`).join(""):`<div class="mut">No classes</div>`)+`</div>`}
+    m.innerHTML=h;
+  }else{
+    const r=stats(),ks=Object.keys(r).sort();
+    m.innerHTML=warnBar()+skipCard()+semCard()+attCard()+(ks.length?ks.map(k=>{const [s,t]=k.split("|"),o=r[k],tg=t==="T"?.75:.85,p=o.t?o.a/o.t:0;
+      let msg;if(!o.t)msg="No classes marked yet";else if(p>=tg)msg=`✅ Safe — you can miss ${Math.floor(o.a/tg-o.t+1e-9)} more hours`;else msg=`⚠️ Low — attend the next ${Math.ceil((tg*o.t-o.a)/(1-tg)-1e-9)} hours in a row`;
+      return `<div class="card" style="--c:${col(s)}"><div class="row"><b>${s} (${t==="T"?"Theory":"Practical"})</b><span class="big">${o.t?Math.round(p*100):0}%</span></div>
+      <div class="bar"><i style="width:${Math.min(100,p*100)}%"></i></div><div class="mut">${o.a}/${o.t} hours · Target ${tg*100}%</div><div style="margin-top:4px">${msg}</div></div>`}).join(""):
+      `<div class="card mut">Add your schedule and mark classes first, then your attendance % will show here.</div>`)+backupCard()+installCard();
+  }
+}
+function importCard(){
+ let h=`<div class="card" style="--c:#ec4899"><b>📷 Import from timetable photo</b><div class="mut" style="margin:4px 0 8px">Upload the weekly schedule your college sent. Claude reads it and fills your schedule.</div><div class="row"><input type="file" id="tf" accept="image/*" style="max-width:62%"><button class="b" style="background:#ec4899" data-a="rd">Read</button></div>`;
+ if(busy)h+=`<div style="margin-top:8px">${busy}</div>`;
+ if(pend){h+=`<div style="margin-top:8px"><b>Found ${pend.length} classes:</b></div>`+[1,2,3,4,5,6,0].map(d=>{const c=pend.filter(x=>x.day===d);return c.length?`<div class="mut">${DAYS[d]}: ${c.map(x=>x.sub+" ("+x.t+x.h+")").join(", ")}</div>`:""}).join("")+`<div class="row" style="margin-top:8px;flex-wrap:wrap"><button class="b p" data-a="rep">Replace schedule</button><button class="b" style="background:#7c3aed" data-a="addp">Add to existing</button><button class="b x" data-a="can">Cancel</button></div>`}
+ return h+`</div>`}
+async function shrink(f){const b=await createImageBitmap(f),k=Math.min(1,1600/Math.max(b.width,b.height)),c=document.createElement("canvas");c.width=Math.round(b.width*k);c.height=Math.round(b.height*k);c.getContext("2d").drawImage(b,0,0,c.width,c.height);return new Promise(r=>c.toBlob(r,"image/jpeg",.85))}
+async function readTT(f){
+ if(!f){busy="Choose a photo first.";render();return}
+ busy="Reading timetable…";pend=null;render();
+ try{
+  if(!AI_URL){busy="Photo import is not set up yet (optional step in the guide).";render();return}
+  
+  const img=await shrink(f);
+  const r=await aiJson(`This is a college weekly timetable photo. Subjects: ${SUBS.join(", ")}. Map short forms to these (Histology counts as Anatomy; Electro/EPT = Electro Therapy; Ex Therapy/ET = Exercise Therapy; BC/Biochem = Biochemistry; Physio = Physiology; Psy = Psychology; Socio = Sociology; Pract/Lab/Dissection/Practical = Practical). Return ONLY JSON: {"classes":[{"day":1,"sub":"Anatomy","t":"T","h":1}]}. day: 0=Sunday..6=Saturday. t: "T" theory or "P" practical. h: duration in hours, integer 1-3, from the time slot. Skip breaks, lunch and unknown subjects.`,img);
+  pend=(r.classes||[]).map(c=>({day:+c.day,sub:c.sub,t:c.t,h:Math.min(3,Math.max(1,Math.round(+c.h)||1))})).filter(c=>c.day>=0&&c.day<=6&&SUBS.includes(c.sub)&&(c.t==="T"||c.t==="P"));
+  busy=pend.length?"":"Couldn't find any classes. Try a clearer photo.";
+ }catch(e){busy="Couldn't read the photo ("+((e&&e.code)||"error")+"). Try again.";}
+ render()}
+function attCard(){
+ let h=`<div class="card" style="--c:#06b6d4"><b>📷 Import monthly attendance photo</b><div class="mut" style="margin:4px 0 8px">Upload the attendance sheet your college sent. Claude reads attended and total classes for each subject and adds them as your past attendance.</div><div class="row"><input type="file" id="af" accept="image/*" style="max-width:62%"><button class="b" style="background:#06b6d4" data-a="ra">Read</button></div>`;
+ if(busy2)h+=`<div style="margin-top:8px">${busy2}</div>`;
+ if(pend2){h+=`<div style="margin-top:8px"><b>Found ${pend2.length} rows:</b></div>`+pend2.map(x=>`<div class="mut">${x.sub} (${x.t==="T"?"Theory":"Practical"}): ${x.a}/${x.n} attended</div>`).join("")+`<div class="row" style="margin-top:8px;flex-wrap:wrap"><button class="b p" data-a="brep">Replace past data</button><button class="b" style="background:#7c3aed" data-a="badd">Add to existing</button><button class="b x" data-a="bcan">Cancel</button></div>`}
+ return h+`</div>`}
+async function readAtt(f){
+ if(!f){busy2="Choose a photo first.";render();return}
+ busy2="Reading attendance sheet…";pend2=null;render();
+ try{
+  if(!AI_URL){busy2="Photo import is not set up yet (optional step in the guide).";render();return}
+  
+  const img=await shrink(f);
+  const r=await aiJson(`This is a college monthly attendance sheet. Subjects: ${SUBS.join(", ")}. Map short forms to these (Histology counts as Anatomy; Electro/EPT = Electro Therapy; Ex Therapy/ET = Exercise Therapy; BC/Biochem = Biochemistry; Physio = Physiology; Psy = Psychology; Socio = Sociology). Return ONLY JSON: {"rows":[{"sub":"Anatomy","t":"T","attended":18,"total":20}]}. One row per subject and type: t is "T" for theory or "P" for practical; if the sheet does not separate them use "T". attended = classes attended, total = total classes held. If only a percentage and the total are shown, attended = round(percent*total/100). Integers only. Skip subjects not in the list.`,img);
+  pend2=(r.rows||[]).map(c=>({sub:c.sub,t:c.t,a:Math.round(+c.attended),n:Math.round(+c.total)})).filter(c=>SUBS.includes(c.sub)&&(c.t==="T"||c.t==="P")&&c.n>0&&c.a>=0&&c.a<=c.n);
+  busy2=pend2.length?"":"Couldn't find any rows. Try a clearer photo.";
+ }catch(e){busy2="Couldn't read the photo ("+((e&&e.code)||"error")+"). Try again.";}
+ render()}
+const tgt=k=>k.endsWith("|T")?.75:.85,nm=k=>k.replace("|T"," (Theory)").replace("|P"," (Practical)");
+function warnBar(){const r=stats(),low=Object.keys(r).filter(k=>r[k].t&&r[k].a/r[k].t<tgt(k)).map(nm);return low.length?`<div class="card" style="--c:#ef4444"><b>⚠️ Below target:</b> ${low.join(", ")}</div>`:""}
+function fut(){const f={};if(!S.end)return f;const e=new Date(S.end+"T00:00"),d=new Date();d.setHours(0,0,0,0);for(d.setDate(d.getDate()+1);d<=e;d.setDate(d.getDate()+1))for(const c of S.sched[d.getDay()]||[]){const k=c.sub+"|"+c.t;f[k]=(f[k]||0)+c.h}return f}
+function semCard(){const f=fut(),days=S.end?Math.ceil((new Date(S.end+"T00:00")-new Date())/864e5):null;
+ let h=`<div class="card" style="--c:#8b5cf6"><div class="row"><b>🎓 Semester end date</b><input type="date" id="sd" value="${S.end||""}"></div>`;
+ if(S.end&&days>=0){const r=stats();h+=`<div class="mut" style="margin:6px 0">${days} days left. If you attend every remaining class:</div>`+Object.keys(r).sort().map(k=>{const o=r[k],x=f[k]||0,p=(o.a+x)/Math.max(1,o.t+x);return `<div class="row"><span>${nm(k)}</span><b style="color:${p>=tgt(k)?"#22c55e":"#ef4444"}">${Math.round(p*100)}%</b></div>`}).join("")}
+ return h+`</div>`}
+function skipCard(){const d=new Date();d.setDate(d.getDate()+1);const cl=S.sched[d.getDay()]||[];if(!cl.length)return"";const r=stats(),add={};cl.forEach(c=>{const k=c.sub+"|"+c.t;add[k]=(add[k]||0)+c.h});
+ return `<div class="card" style="--c:#f97316"><b>😴 If you skip tomorrow (${DAYS[d.getDay()]})</b>`+Object.keys(add).map(k=>{const o=r[k]||{a:0,t:0},aft=o.a/(o.t+add[k]);return `<div class="row"><span>${nm(k)}</span><span>${o.t?Math.round(o.a/o.t*100):"–"}% → <b style="color:${aft>=tgt(k)?"#22c55e":"#ef4444"}">${Math.round(aft*100)}%</b></span></div>`}).join("")+`</div>`}
+function installCard(){return `<div class="card" style="--c:#22c55e"><b>📲 Install on your phone</b><div class="mut" style="margin-top:6px">Android (Chrome): menu ⋮ → Add to Home screen.<br>iPhone (Safari): Share → Add to Home Screen.<br>Sign in with the same email on any device to see the same data.</div></div>`}
+function backupCard(){return `<div class="card" style="--c:#64748b"><b>💾 Backup</b><div class="row" style="margin-top:8px;flex-wrap:wrap"><button class="b" style="background:#7c3aed" data-a="exp">Export backup</button><input type="file" id="bf" accept=".json" style="max-width:48%"><button class="b x" data-a="imp">Restore</button></div></div>`}
+function extraForm(){return `<div class="card"><b>➕ Extra class on this date</b><div class="row" style="margin-top:8px;flex-wrap:wrap"><select id="xs">${SUBS.map(s=>`<option>${s}</option>`).join("")}</select><select id="xt"><option value="T">Theory</option><option value="P">Practical</option></select><select id="xh"><option>1</option><option>2</option><option>3</option></select><button class="b" style="background:#7c3aed" data-a="xadd">Add</button></div><div class="mut" style="margin-top:6px">✅ present · ❌ absent · 🩺 medical leave (not counted). Pick any past date above to edit old marks.</div></div>`}
+function exportData(){const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([JSON.stringify(S,null,1)],{type:"application/json"}));a.download="attendance-backup-"+ymd(new Date())+".json";a.click()}
+async function importData(f){if(!f){st("Choose a backup file first");return}try{const j=JSON.parse(await f.text());if(j&&j.sched&&j.marks&&j.base){S=j;await save();render();st("Backup restored")}else st("That file isn't a valid backup")}catch(e){st("Couldn't read that file")}}
+document.addEventListener("click",e=>{
+  const t=e.target.closest("[data-t],[data-a]");if(!t)return;
+  if(t.dataset.t){tab=t.dataset.t;render();return}
+  const a=t.dataset.a;
+  if(a==="dx"){S.extra[date]=(S.extra[date]||[]).filter(x=>x.id!==t.dataset.id);if(S.marks[date])delete S.marks[date][t.dataset.id]}
+  if(a==="exp"){exportData();return}
+  if(a==="imp"){importData($("bf")&&$("bf").files[0]);return}
+  if(a==="xadd"){S.extra=S.extra||{};(S.extra[date]||(S.extra[date]=[])).push({id:"x"+Date.now(),sub:$("xs").value,t:$("xt").value,h:+$("xh").value})}
+  if(a==="ra"){readAtt($("af")&&$("af").files[0]);return}
+  if(a==="bcan"){pend2=null}
+  if((a==="brep"||a==="badd")&&pend2){if(a==="brep")S.base={};pend2.forEach(x=>{const k=x.sub+"|"+x.t,o=S.base[k]||(S.base[k]={a:0,t:0});o.a+=x.a;o.t+=x.n});pend2=null}
+  if(a==="rd"){readTT($("tf")&&$("tf").files[0]);return}
+  if(a==="can"){pend=null}
+  if((a==="rep"||a==="addp")&&pend){if(a==="rep")S.sched={};pend.forEach((c,i)=>(S.sched[c.day]||(S.sched[c.day]=[])).push({id:"c"+Date.now()+i,sub:c.sub,t:c.t,h:c.h}));pend=null}
+  if(a==="mk"){const wd=new Date(date+"T00:00").getDay(),c=(S.sched[wd]||[]).concat((S.extra||{})[date]||[]).find(x=>x.id===t.dataset.id);if(!c)return;
+    const d=S.marks[date]||(S.marks[date]={});if(d[c.id]&&d[c.id].r===t.dataset.v)delete d[c.id];else d[c.id]={r:t.dataset.v,k:c.sub+"|"+c.t,h:c.h};}
+  if(a==="add"){addDay=+$("ad").value;(S.sched[addDay]||(S.sched[addDay]=[])).push({id:"c"+Date.now(),sub:$("as").value,t:$("at").value,h:+$("ah").value})}
+  if(a==="del"){S.sched[t.dataset.d]=S.sched[t.dataset.d].filter(x=>x.id!==t.dataset.id)}
+  render();save();
+});
+document.addEventListener("change",e=>{if(e.target.id==="dt"&&e.target.value){date=e.target.value;render()}if(e.target.id==="sd"){S.end=e.target.value;render();save()}});
+init();
+</script></body></html>
